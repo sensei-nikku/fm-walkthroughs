@@ -177,7 +177,21 @@ td.num{text-align:right}
 td.given{background:var(--paper-2);color:#3C4C5C;cursor:default}
 td.label{text-align:left;color:var(--ink);font-family:var(--sans);font-size:12.5px}
 td.head{font-weight:700;color:var(--ink)}
-td.sel{outline:2px solid var(--ink);outline-offset:-2px;background:#fff}
+td.sel{outline:2px solid var(--ink);outline-offset:-2px;background:#fff;
+  position:relative;z-index:1}
+#sheetpane.nav td.sel{outline-color:var(--accent);outline-width:3px}
+#gridwrap{outline:none}
+#gridwrap:focus-visible{box-shadow:inset 0 0 0 2px var(--accent)}
+#keys{
+  display:flex;flex-wrap:wrap;gap:14px;padding:7px 16px;
+  border-top:1px solid var(--rule);background:var(--paper-2);
+  font-size:11.5px;color:var(--muted);
+}
+#keys kbd{
+  font-family:var(--mono);font-size:10.5px;background:var(--paper);
+  border:1px solid var(--rule);border-bottom-width:2px;border-radius:3px;
+  padding:1px 5px;margin-right:3px;color:var(--ink);
+}
 td.lit{background:var(--cell)}
 td.target{box-shadow:inset 0 0 0 1px var(--accent)}
 td.solved{background:var(--ok-soft);color:#204835}
@@ -216,8 +230,16 @@ td.err{background:var(--warn-soft);color:var(--warn)}
       <input id="input" autocomplete="off" spellcheck="false"
              aria-label="Cell contents. Start with = to write a formula.">
     </div>
-    <div id="gridwrap"><table id="grid"></table></div>
+    <div id="gridwrap" tabindex="0" role="grid" aria-label="Spreadsheet. Arrow keys move between cells. Type to edit."><table id="grid"></table></div>
     <div id="msg"></div>
+    <div id="keys">
+      <span><kbd>&larr;&uarr;&darr;&rarr;</kbd> move</span>
+      <span><kbd>Enter</kbd> edit, then move down</span>
+      <span><kbd>Tab</kbd> move right</span>
+      <span><kbd>Esc</kbd> cancel</span>
+      <span><kbd>Delete</kbd> clear</span>
+      <span>type <kbd>=</kbd> to start a formula</span>
+    </div>
   </section>
 </main>
 
@@ -230,6 +252,7 @@ const given = new Set(Object.keys(lesson.given));
 for (const [ref, v] of Object.entries(lesson.given)) sheet.setRaw(ref, String(v));
 
 let sel = 'B4';
+let editing = false;   // false = navigating with arrows, true = typing in a cell
 let stepIdx = 0;
 const doneSteps = new Set();
 const shownHints = new Set();
@@ -282,9 +305,9 @@ function drawGrid() {
       if (given.has(ref)) {
         td.classList.add('given');
         if (/^[A-Z]/.test(String(lesson.given[ref])) || ref === 'A1') td.classList.add('head');
-      } else {
-        td.tabIndex = 0;
       }
+      td.setAttribute('role', 'gridcell');
+      td.setAttribute('aria-readonly', given.has(ref) ? 'true' : 'false');
       if (sheet.errors.has(ref)) td.classList.add('err');
       if (active.has(ref)) td.classList.add('target');
       if (doneCells.has(ref)) td.classList.add('solved');
@@ -297,19 +320,41 @@ function drawGrid() {
 }
 const doneCells = new Set();
 
-$('grid').addEventListener('click', (e) => {
-  const td = e.target.closest('td');
-  if (!td || given.has(td.dataset.ref)) return;
-  select(td.dataset.ref);
-});
+/* ---------------------------------------------------------------
+   Two modes, the way a real spreadsheet works.
+   Navigating: the grid holds focus, arrows move the selection.
+   Editing:    the formula bar holds focus, arrows move the caret.
+   Typing a printable character on a cell starts editing it.
+   --------------------------------------------------------------- */
 
-function select(ref) {
-  commit();
+function setMode(mode) {
+  editing = (mode === 'edit');
+  $('sheetpane').classList.toggle('editing', editing);
+  $('sheetpane').classList.toggle('nav', !editing);
+  if (editing) $('input').focus();
+  else { $('input').blur(); $('gridwrap').focus(); }
+}
+
+function select(ref, { edit = false, seed = null } = {}) {
+  if (editing) commit();
   sel = ref;
   $('addr').textContent = ref;
-  $('input').value = sheet.getRaw(ref);
+  const readOnly = given.has(ref);
+  $('input').readOnly = readOnly;
+  $('input').value = seed !== null ? seed : sheet.getRaw(ref);
+  say(readOnly ? 'This cell is part of the problem and cannot be changed.' : '');
   drawGrid();
-  $('input').focus();
+  scrollSelIntoView();
+  setMode(edit && !readOnly ? 'edit' : 'nav');
+  if (edit && !readOnly && seed !== null) {
+    const n = $('input').value.length;
+    $('input').setSelectionRange(n, n);
+  }
+}
+
+function scrollSelIntoView() {
+  const td = $('grid').querySelector('td.sel');
+  if (td) td.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 function commit() {
@@ -321,20 +366,65 @@ function commit() {
   }
 }
 
-$('input').addEventListener('input', drawGrid);
-$('input').addEventListener('keydown', (e) => {
+function moveBy(dr, dc, opts) {
   const rc = refToRC(sel);
-  if (e.key === 'Enter') { e.preventDefault(); commit(); moveTo(rc.r + 1, rc.c); }
-  else if (e.key === 'Tab') { e.preventDefault(); commit(); moveTo(rc.r, rc.c + e.shiftKey * -2 + 1); }
-  else if (e.key === 'Escape') { $('input').value = sheet.getRaw(sel); drawGrid(); }
-});
-function moveTo(r, c) {
-  r = Math.max(0, Math.min(lesson.rows - 1, r));
-  c = Math.max(0, Math.min(lesson.cols - 1, c));
-  let ref = rcToRef(r, c);
-  if (given.has(ref)) { const t = targetsOf(stepIdx).find((x) => !doneCells.has(x)); ref = t || ref; }
-  select(ref);
+  const r = Math.max(0, Math.min(lesson.rows - 1, rc.r + dr));
+  const c = Math.max(0, Math.min(lesson.cols - 1, rc.c + dc));
+  select(rcToRef(r, c), opts);
 }
+
+$('grid').addEventListener('mousedown', (e) => {
+  const td = e.target.closest('td');
+  if (!td) return;
+  e.preventDefault();
+  select(td.dataset.ref);
+});
+$('grid').addEventListener('dblclick', (e) => {
+  const td = e.target.closest('td');
+  if (!td || given.has(td.dataset.ref)) return;
+  select(td.dataset.ref, { edit: true });
+});
+
+/* ---- navigating ---- */
+$('gridwrap').addEventListener('keydown', (e) => {
+  if (editing) return;
+  const k = e.key;
+  const nav = {
+    ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1],
+  }[k];
+  if (nav) { e.preventDefault(); moveBy(nav[0], nav[1]); return; }
+  if (k === 'Tab') { e.preventDefault(); moveBy(0, e.shiftKey ? -1 : 1); return; }
+  if (k === 'Enter' || k === 'F2') { e.preventDefault(); select(sel, { edit: true }); return; }
+  if (k === 'Home') { e.preventDefault(); const rc = refToRC(sel); select(rcToRef(rc.r, 0)); return; }
+  if (k === 'End') { e.preventDefault(); const rc = refToRC(sel); select(rcToRef(rc.r, lesson.cols - 1)); return; }
+  if (k === 'PageUp') { e.preventDefault(); moveBy(-10, 0); return; }
+  if (k === 'PageDown') { e.preventDefault(); moveBy(10, 0); return; }
+  if (k === 'Delete' || k === 'Backspace') {
+    e.preventDefault();
+    if (!given.has(sel)) { sheet.setRaw(sel, ''); $('input').value = ''; drawGrid(); }
+    return;
+  }
+  // A printable character starts editing, with that character already typed.
+  if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    if (given.has(sel)) { say('This cell is part of the problem and cannot be changed.'); return; }
+    select(sel, { edit: true, seed: k });
+  }
+});
+
+/* ---- editing ---- */
+$('input').addEventListener('input', drawGrid);
+$('input').addEventListener('focus', () => setMode('edit'));
+$('input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); commit(); moveBy(1, 0); }
+  else if (e.key === 'Tab') { e.preventDefault(); commit(); moveBy(0, e.shiftKey ? -1 : 1); }
+  else if (e.key === 'Escape') {
+    e.preventDefault();
+    $('input').value = sheet.getRaw(sel);
+    drawGrid(); setMode('nav');
+  }
+});
+
 function say(text, bad) { const m = $('msg'); m.textContent = text || ''; m.className = bad ? 'bad' : ''; }
 
 /* ---------- steps ---------- */
@@ -399,7 +489,7 @@ function drawSteps() {
           stepIdx = Math.min(i + 1, lesson.steps.length);
           const next = targetsOf(stepIdx).find((c) => !doneCells.has(c));
           drawSteps();
-          if (next) select(next); else drawGrid();
+          if (next) select(next, { edit: true }); else drawGrid();
           $('steps').scrollTo({ top: $('steps').scrollHeight, behavior: 'smooth' });
         }
       };
@@ -432,6 +522,7 @@ function drawSteps() {
 
 drawSteps();
 select('E4');
+setMode('nav');
 </script>
 </body>
 </html>
