@@ -1,50 +1,23 @@
-# Financial Math — spreadsheet walkthroughs
+# fm-walkthroughs — legacy mirror
 
-## Files
+Canonical source is `Financial-Math-Hub`. This repo exists only so the QR codes
+printed on Unit 3 Day 1–3 student handouts keep resolving.
 
-| file | what it is |
-|---|---|
-| `engine.js` | The spreadsheet: tokenizer, parser, evaluator. Formula syntax matches Google Sheets and Excel. |
-| `index.html` | The shell: grid, formula bar, step panel, validation. Contains no lesson content. |
-| `lesson-u2d3.js` | Unit 2 Day 3 — Jordan's payoff network. |
+`index.html` here is the spreadsheet walkthrough itself, because the printed
+codes point at the bare repo root.
 
-## Writing another walkthrough
+Do not edit `engine.js` or any `lesson-*.js` here. Edit them in
+`Financial-Math-Hub` and copy across. Retire this repo once no printed packet
+points at it.
 
-Copy `lesson-u2d3.js`, change the contents, and point the import in
-`index.html` at the new file. Nothing else changes.
+## Routes
 
-```js
-export const lesson = {
-  id, unit, title, blurb,
-  rows, cols,
-  given: { A1: 'PRINTED FOR THE STUDENT', B4: 840 },   // locked cells
-  steps: [{
-    title, body, hint,
-    targets: [
-      { cell: 'F11', value: 1, mustBeFormula: true },  // must be a real formula
-      { cell: 'B20', value: 'Auto loan', text: true }, // case-insensitive text
-      { cell: 'E4',  value: 1 },                       // a typed number is fine
-    ],
-    note: 'Shown only after the step passes.',
-  }],
-  closing: { title, body },
-};
-```
+    /                 -> Three Portfolios, Same Money (default)
+    /?lesson=u3d1     -> Why Start Early?
+    /?lesson=u3d2     -> What a Share Is Worth
+    /?lesson=u3d3     -> Three Portfolios, Same Money
+    /?lesson=u2d3     -> Jordan's Payoff Network
 
-`mustBeFormula` is the one worth using deliberately: it rejects a student
-who computes the answer in their head and types the number.
+## Adding a lesson
 
-## Supported functions
-
-`SUM` `COUNT` `AVERAGE` `MIN` `MAX` `ABS` `ROUND` `IF` `SUMPRODUCT`,
-plus `+ - * / ^`, comparisons, parentheses, cell refs (`A1`, `$B$2`) and
-ranges (`B11:E11`). Errors reported: circular reference, division by
-zero, unknown function, malformed formula.
-
-## Known limits
-
-- Progress is not saved. Reloading restarts the walkthrough.
-- No fill-down. Repeated formulas are typed per cell, which is slower but
-  makes the pattern visible — a reasonable trade for a first pass, and a
-  candidate for the next one.
-- One lesson per page. Multi-lesson routing is not built yet.
+Two lines in `index.html`: one `import`, one entry in the `LESSONS` map.
